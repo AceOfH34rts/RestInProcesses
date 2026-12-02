@@ -1,9 +1,8 @@
-# Ripcord
+# r!pCORD
 
 > Thread execution redirection for Windows x64. Take a thread that is already running, point its instruction pointer somewhere else, and give it back when the work is done.
 
-Ripcord is a small, self-contained C++17 engine for **local thread hijacking** (MITRE ATT&CK [T1055.003](https://attack.mitre.org/techniques/T1055/003/)). It does not spawn a remote thread, and it does not leave the target thread broken. A payload runs on a private stack, and when it returns the original thread is restored to the exact context it was suspended in.
-
+Ripcord is a small, engine for **local thread hijacking** (MITRE ATT&CK [T1055.003](https://attack.mitre.org/techniques/T1055/003/)).
 ```
 stage payload (RW -> RX)  ->  carve private stack  ->  suspend target
       ->  capture context  ->  redirect RIP / RSP  ->  resume
