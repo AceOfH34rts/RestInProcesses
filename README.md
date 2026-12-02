@@ -1,174 +1,157 @@
 # r!pCORD
 
-> Thread execution redirection for Windows x64. Take a thread that is already running, point its instruction pointer somewhere else, and give it back when the work is done.
+> Windows x64 thread hijacking. Redirect a running thread, execute, restore.
 
-Ripcord is an engine for ** thread hijacking** (MITRE ATT&CK [T1055.003](https://attack.mitre.org/techniques/T1055/003/)).
-```
-stage payload (RW -> RX)  ->  carve private stack  ->  suspend target
-      ->  capture context  ->  redirect RIP / RSP  ->  resume
-      ->  payload runs  ->  payload returns  ->  restore original context
+**MITRE:** T1055.003
+
+```text
+RW → RX → private stack → suspend
+→ capture context → hijack RIP/RSP
+→ resume → payload → restore
 ```
 
+---
 
 ## Layout
 
-```
+```text
 Ripcord/
 ├── CMakeLists.txt
 ├── CMakePresets.json
 ├── build.ps1
 ├── cmake/
-│   └── CompilerWarnings.cmake
 ├── assets/
-│   └── banner.txt
 ├── include/ripcord/
-│   ├── ripcord.hpp         
+│   ├── ripcord.hpp
 │   ├── core/
-│   │   ├── conductor.hpp       
-│   │   ├── custody.hpp         
-│   │   └── registry.hpp         
+│   │   ├── conductor.hpp
+│   │   ├── custody.hpp
+│   │   └── registry.hpp
 │   ├── memory/
-│   │   ├── arena.hpp            
-│   │   └── stack_slice.hpp      
+│   │   ├── arena.hpp
+│   │   └── stack_slice.hpp
 │   └── payload/
-│       └── forge.hpp          
+│       └── forge.hpp
 └── src/
     ├── ripcord.cpp
     ├── app/
-    │   └── ripcord_cli.cpp      
     ├── core/
-    │   ├── conductor.cpp
-    │   ├── custody.cpp
-    │   └── registry.cpp
     ├── memory/
-    │   ├── arena.cpp
-    │   └── stack_slice.cpp
     └── payload/
-        └── forge.cpp
 ```
 
 ---
 
 ## Build
 
-Windows x64 toolchain required (MSVC recommended).
+Windows x64 · MSVC · CMake
 
 ## Usage
 
 ```text
 ripcord [options]
 
-  --list              print the thread census and exit
-  --auto              pick a target thread automatically
-  --launch <exe>      run <exe> from the hijacked thread (e.g. calc.exe)
-  --help              show usage
+  --list          List threads
+  --auto          Auto-select target
+  --launch <exe>  Launch process
+  --help          Show help
 ```
 
-Default run spawns a worker thread, lets it heartbeat, redirects it with a marker payload, then confirms two things: the marker was written by the hijacked thread **and** the worker kept ticking after control was returned to it.
+Default demo: hijack → marker → restore → heartbeat check.
 
 ```text
-Ripcord 1.0.0  -  thread execution redirection
-------------------------------------------------
-spawned worker tid=24180
-payload: write marker 0x52C0DE and return
-redirect ok on tid=24180 (18 payload bytes)
-marker observed: 0x52C0DE written by the hijacked thread
-thread restored and still alive
-worker heartbeats during observation window: 3 -> 5
+Ripcord 1.0.0
+-------------------------------
+target: worker (24180)
+payload: 0x52C0DE
+[+] suspended
+[+] context captured
+[+] RIP redirected
+[+] payload executed
+[+] context restored
+[+] worker alive | ticks: 3 → 5
 done.
 ```
 
-`--launch calc.exe` uses a generated `WinExec` payload instead. Because the target thread lives in the same process, `WinExec` is resolved live and embedded, the payload calls it, balances its own stack, and returns — so the thread is restored even after launching a process.
-
 ---
 
-## How the redirect works
+## Execution Flow
 
-1. **Stage.** `ExecutableArena` allocates RW, copies the payload, then flips it to RX.
-2. **Stack.** `StackSlice` carves a private stack and plants the resume shim at `top - 16`. The payload starts at that slot, so the ABI is honored and `ret` lands on the shim with `RSP % 16 == 8`.
-3. **Suspend + capture.** `SuspendThread`, then `GetThreadContext` with `CONTEXT_FULL`.
-4. **Custody.** The original context is stashed by `custody::arm` before anything is modified, so a rollback is always possible.
-5. **Redirect.** A copy of the context gets `Rip = payload`, `Rsp = return slot`, `Rbp = 0`, `Rax = 0`, and is committed with `SetThreadContext`.
-6. **Resume.** `ResumeThread` starts the payload.
-7. **Return.** The payload ends with `ret`, enters `ripcord_resume_shim`, and `NtContinue` restores the captured context. Execution continues at the original `RIP` on the original stack.
+1. **Stage** — RW allocation → RX.
+2. **Stack** — Private stack + return shim.
+3. **Capture** — Suspend + `GetThreadContext`.
+4. **Custody** — Save original context.
+5. **Redirect** — Set RIP/RSP.
+6. **Execute** — Resume target.
+7. **Restore** — Shim → `NtContinue`.
 
-### Stack frame at payload entry
+### Stack
 
+```text
+       HIGH
+  +------------------+
+  | Return → shim    |
+  +------------------+
+  | Payload stack ↓  |
+  +------------------+
+        LOW
 ```
-        higher addresses
-        +----------------------------+  top (16-byte aligned)
-        |  return slot -> shim       |  top - 16   (RSP on entry)
-        +----------------------------+
-        |  payload stack (grows down)|
-        |            ...             |
-        +----------------------------+  stack base
-        lower addresses
-```
-
-When the payload executes `ret`, `RSP` moves to `top - 8` and the shim is entered exactly as a normal `call` would leave the stack.
 
 ---
 
 ## Payloads
 
-`forge_signal(target, value)` emits:
-
+**Signal**
 ```asm
-mov rax, target      ; 48 B8 <imm64>
-mov ecx, value       ; B9 <imm32>
-mov [rax], ecx       ; 89 08
-ret                  ; C3
+mov rax, target
+mov ecx, value
+mov [rax], ecx
+ret
 ```
 
-`forge_launch(command, winexec)` emits a returning `WinExec` caller:
-
+**Launch**
 ```asm
-sub rsp, 0x20        ; shadow space, keep alignment
-mov rax, winexec     ; 48 B8 <imm64>
-lea rcx, [rip+cmd]   ; 48 8D 0D <disp32>
-mov edx, SW_SHOWNORMAL
+sub rsp, 0x20
+mov rax, winexec
+lea rcx, [rip+cmd]
+mov edx, 1
 call rax
 add rsp, 0x20
 ret
-cmd: "..."           ; appended, RIP-relative
 ```
 
-Both are position-independent and end in `ret` by design.
+---
+
+## Design Notes
+
+- Single active redirect (`Busy` on conflict).
+- Assumes target isn't already suspended.
+- Conductor owns payload + stack lifetime.
+- Original TEB stack limits unchanged.
+- Restore fallback: `NtContinue` → `RtlRestoreContext`.
+- Failed restore: park thread.
 
 ---
 
-## Design notes
+## Detection Surface
 
-- **Single active restore.** One thread is redirected at a time while a restore is pending; a second redirect returns `Status::Busy` rather than racing the custody slot. This is deliberate — the custody buffer is a single slot.
-- **Suspend counts are not stacked.** The engine assumes the target is not already suspended by someone else. A thread with a non-zero suspend count will not run the payload after a single `ResumeThread`.
-- **Payload lifetime.** The conductor owns the arena and stack for its own lifetime, because the target thread may still be executing them. Keep the conductor alive until the thread has returned.
-- **TEB stack limits are not rewritten.** The private stack is a normal committed allocation; the thread's `TEB->StackLimit` / `StackBase` still describe the original stack. Simple payloads and most API calls are fine with this. A payload that triggers deep stack probing against the TEB limits is the edge case to know about.
-- **Fallback restore.** If `NtContinue` cannot be resolved, `RtlRestoreContext` is tried; if neither is available, the thread parks instead of running into an undefined state.
-
----
-
-## Detection surface
-
-Useful when auditing or building detections for this technique:
-
-- `SuspendThread` / `ResumeThread` pairs against another thread in the same process, especially followed by `SetThreadContext`.
-- `GetThreadContext` / `SetThreadContext` against a thread that is not the caller.
-- `VirtualAlloc` with `PAGE_EXECUTE_READ` in a region with no backing image, followed by a context change to that region.
-- Thread start addresses / RIP values that leave their owning module.
-- ETW and kernel callbacks on thread context changes; Sysmon event 8 (CreateRemoteThread) does **not** catch local RIP redirection, which is why context-based detections matter.
+- `SuspendThread` / `GetThreadContext` / `SetThreadContext`.
+- Private executable memory (RW → RX).
+- RIP outside owning module.
+- Context changes followed by resume.
+- Sysmon Event 8 does not detect local RIP redirection.
 
 ---
 
 ## References
 
-- [MITRE ATT&CK — T1055.003: Thread Execution Hijacking](https://attack.mitre.org/techniques/T1055/003/)
-- [`SetThreadContext`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadcontext)
-- [`GetThreadContext`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreadcontext)
-- [`NtContinue` / context restoration](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntcontinue)
-- [Windows Internals, Part 1 — Russinovich et al.](https://learn.microsoft.com/en-us/sysinternals/resources/windows-internals)
+- [MITRE T1055.003](https://attack.mitre.org/techniques/T1055/003/)
+- [SetThreadContext](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setthreadcontext)
+- [GetThreadContext](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getthreadcontext)
+- [Windows Internals](https://learn.microsoft.com/en-us/sysinternals/resources/windows-internals)
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE].
