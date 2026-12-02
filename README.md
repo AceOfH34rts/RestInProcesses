@@ -2,7 +2,7 @@
 
 > Windows x64 thread hijacking. Redirect a running thread, execute, restore.
 
-**MITRE:** T1055.003
+
 
 ```text
 RW → RX → private stack → suspend
