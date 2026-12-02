@@ -1,0 +1,33 @@
+# Build output
+/build/
+/build-*/
+/out/
+/bin/
+/obj/
+
+# IDE / editor
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+CMakeUserPresets.json
+
+# Compiled artifacts
+*.obj
+*.o
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.map
+
+# Misc
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
