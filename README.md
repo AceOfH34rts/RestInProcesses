@@ -2,27 +2,13 @@
 
 > Thread execution redirection for Windows x64. Take a thread that is already running, point its instruction pointer somewhere else, and give it back when the work is done.
 
-Ripcord is a small, engine for **local thread hijacking** (MITRE ATT&CK [T1055.003](https://attack.mitre.org/techniques/T1055/003/)).
+Ripcord is an engine for ** thread hijacking** (MITRE ATT&CK [T1055.003](https://attack.mitre.org/techniques/T1055/003/)).
 ```
 stage payload (RW -> RX)  ->  carve private stack  ->  suspend target
       ->  capture context  ->  redirect RIP / RSP  ->  resume
       ->  payload runs  ->  payload returns  ->  restore original context
 ```
 
----
-
-## Why this exists
-
-Most hijack demos stop at "set `RIP`, resume, sleep forever." The thread is permanently consumed, the stack is never actually switched, and a payload that returns walks off into unmapped memory. Ripcord is built around the parts that are usually skipped:
-
-- **The private stack is real.** `RSP` is redirected to a dedicated allocation with a 16-byte aligned top and a return slot planted for the Microsoft x64 ABI. The previous stack is never touched.
-- **The thread survives.** A return shim hands the captured context back through `NtContinue`, so the hijacked thread resumes exactly where it was suspended. No `Sleep(INFINITE)`, no dead thread.
-- **Payloads can return.** The built-in payloads (`forge_signal`, `forge_launch`) finish with `ret` and fall into the shim, which is what makes clean restoration possible.
-- **No `THREAD_ALL_ACCESS`.** Threads are opened with only the rights a redirect needs, and the census reports which ones are actually reachable.
-- **Staging never writes to executable pages.** The payload is copied into `PAGE_READWRITE`, then flipped to `PAGE_EXECUTE_READ`.
-- **Failures are values, not crashes.** Every step returns a `Status`; partial work is rolled back and the target is resumed.
-
----
 
 ## Layout
 
@@ -36,20 +22,20 @@ Ripcord/
 ├── assets/
 │   └── banner.txt
 ├── include/ripcord/
-│   ├── ripcord.hpp              # umbrella header + version
+│   ├── ripcord.hpp         
 │   ├── core/
-│   │   ├── conductor.hpp        # redirect engine, config, status
-│   │   ├── custody.hpp          # captured-context custody + resume shims
-│   │   └── registry.hpp         # thread census / handle acquisition
+│   │   ├── conductor.hpp       
+│   │   ├── custody.hpp         
+│   │   └── registry.hpp         
 │   ├── memory/
-│   │   ├── arena.hpp            # RW->RX executable staging region
-│   │   └── stack_slice.hpp      # private aligned stack + return slot
+│   │   ├── arena.hpp            
+│   │   └── stack_slice.hpp      
 │   └── payload/
-│       └── forge.hpp            # payload byte builders
+│       └── forge.hpp          
 └── src/
     ├── ripcord.cpp
     ├── app/
-    │   └── ripcord_cli.cpp      # demo driver / CLI
+    │   └── ripcord_cli.cpp      
     ├── core/
     │   ├── conductor.cpp
     │   ├── custody.cpp
@@ -66,19 +52,6 @@ Ripcord/
 ## Build
 
 Windows x64 toolchain required (MSVC recommended).
-
-```powershell
-# One shot
-.\build.ps1
-
-# Or with CMake presets
-cmake --preset windows-x64
-cmake --build --preset release
-```
-
-Output: `build/Release/ripcord.exe`.
-
----
 
 ## Usage
 
