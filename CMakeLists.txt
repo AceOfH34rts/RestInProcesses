@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(Ripcord
+project(r!pCORD
     VERSION 1.0.0
     DESCRIPTION "Thread execution redirection for Windows x64"
     LANGUAGES CXX
