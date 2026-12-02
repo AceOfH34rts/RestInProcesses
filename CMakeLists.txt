@@ -46,5 +46,5 @@ include(cmake/CompilerWarnings.cmake)
 ripcord_enable_warnings(ripcord)
 
 set_target_properties(ripcord PROPERTIES
-    OUTPUT_NAME "ripcord"
+    OUTPUT_NAME "r!pCORD"
 )
