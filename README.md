@@ -122,14 +122,6 @@ ret
 
 ---
 
-## Design Notes
-
-- Single active redirect (`Busy` on conflict).
-- Assumes target isn't already suspended.
-- Conductor owns payload + stack lifetime.
-- Original TEB stack limits unchanged.
-- Restore fallback: `NtContinue` → `RtlRestoreContext`.
-- Failed restore: park thread.
 
 ---
 
